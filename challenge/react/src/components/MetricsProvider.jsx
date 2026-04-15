@@ -5,16 +5,11 @@ import {
   generateAlerts, applyTickUpdate, NUM_TICKS,
 } from '../data/corpus.js';
 
-// 1. Split the single God Context into granular Contexts
 export const EndpointsContext = createContext(null);
 export const AlertsContext = createContext(null);
 export const StaticMetricsContext = createContext(null);
 export const SystemContext = createContext(null);
 
-/**
- * Provides metrics data to the dashboard via granular context.
- * Polls for new data on a fixed interval.
- */
 export default function MetricsProvider({ children, onTick }) {
   countRender('MetricsProvider');
 
@@ -23,45 +18,48 @@ export default function MetricsProvider({ children, onTick }) {
   const [latencyBuckets] = useState(() => generateLatencyBuckets());
   const [alerts, setAlerts] = useState(() => generateAlerts());
   const [tick, setTick] = useState(0);
-  const [connected, setConnected] = useState(true);
+  
+  // 1. Completely remove 'connected' from useState. Calculate it on the fly!
+  const connected = tick % 2 === 0;
 
   const endpointsRef = useRef(endpoints);
   const alertsRef = useRef(alerts);
   const onTickRef = useRef(onTick);
-  
+  const tickRef = useRef(tick); // 2. Keep track of the current tick for the interval
+
   endpointsRef.current = endpoints;
   alertsRef.current = alerts;
   onTickRef.current = onTick;
+  tickRef.current = tick;
 
   useEffect(() => {
     const timer = setInterval(() => {
-      setTick(t => {
-        const next = t + 1;
-        // Optimization: Clean up interval when simulation ends
-        if (next > NUM_TICKS) {
-            clearInterval(timer); 
-            return t;
-        }
+      // 3. Move the logic OUTSIDE of a state setter function
+      const next = tickRef.current + 1;
+      if (next > NUM_TICKS) {
+          clearInterval(timer);
+          return;
+      }
 
-        const result = applyTickUpdate(next, endpointsRef.current, events, alertsRef.current);
-        if (result.changed) {
-          setEndpoints(result.endpoints);
-          setAlerts(result.alerts);
-        }
-        setConnected(next % 2 === 0);
-        if (onTickRef.current) onTickRef.current(next);
-        return next;
-      });
+      const result = applyTickUpdate(next, endpointsRef.current, events, alertsRef.current);
+      
+      // 4. Because these are called sequentially, React will automatically batch 
+      // them into a SINGLE render cycle instead of two!
+      if (result.changed) {
+        setEndpoints(result.endpoints);
+        setAlerts(result.alerts);
+      }
+      setTick(next); 
+      
+      if (onTickRef.current) onTickRef.current(next);
     }, 10);
     
     return () => clearInterval(timer);
   }, [events]);
 
-  // 2. Memoize grouped values to preserve referential equality
   const staticValue = useMemo(() => ({ events, latencyBuckets }), [events, latencyBuckets]);
   const systemValue = useMemo(() => ({ tick, connected }), [tick, connected]);
 
-  // 3. Nest the providers
   return (
     <SystemContext.Provider value={systemValue}>
       <StaticMetricsContext.Provider value={staticValue}>
